@@ -1,0 +1,158 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Does a Matching-Aware Low-Light Enhancer Improve COLMAP Poses?\\
+An Ablation of the Denoising Branch's Correction Cap}
+
+\author{\IEEEauthorblockN{Josh Job Joseph}
+\IEEEauthorblockA{Baylor University\\
+josh\_joseph3@baylor.edu}}
+
+\maketitle
+
+\begin{abstract}
+COLMAP's SIFT pipeline struggles on dark photographs, and off-the-shelf low-light enhancers are tuned for appearance rather than for matching. We ask whether a small enhancer trained for matchability can do better. We fine-tune Zero-DCE with a Denoising Branch and a zero-reference Consistency Loss on warped pairs of dark images, so that no well-lit image is used in training, and we measure the result through COLMAP pose error on the five LOM scenes. Our first model, with a correction cap of 0.1 and 20 epochs of training, was worse than unmodified Zero-DCE (RPE rotation $0.570^\circ$ vs.\ $0.361^\circ$). We then limited how far the branch may change a pixel, with caps of 0.02, 0.04 and 0.06, and found that a tighter cap monotonically narrowed the gap: at 20 epochs, RPE rotation was $0.361^\circ$, $0.451^\circ$ and $0.480^\circ$ for the three caps. The best setting tied Zero-DCE on rotation, with a lower error on 3 of 5 scenes, but it was worse on translation, and no condition met our pre-set success rule. These conclusions are limited by single-seed training, by one scene that dominates the spread, and by an untested link between blur and pose error.
+\end{abstract}
+
+\begin{IEEEkeywords}
+low-light enhancement, structure from motion, COLMAP, SIFT, Zero-DCE, negative result
+\end{IEEEkeywords}
+
+\section{Introduction}
+Structure-from-Motion (SfM) starts with feature extraction. Each image yields keypoints and descriptors, which in COLMAP's default setting come from SIFT~\cite{lowe2004sift}, and every later stage (matching, geometric verification and incremental reconstruction) depends on them~\cite{schonberger2016sfm}. In the dark, a low signal-to-noise ratio degrades this first stage. The scene graph then has fewer verified edges, fewer images register, and the point cloud is thinner. The sparse cloud and the poses in turn initialize 3D Gaussian Splatting~\cite{kerbl2023gs}, so a weak first stage affects the final reconstruction as well.
+
+An enhancer placed before COLMAP is the least invasive remedy, because COLMAP identifies images by file path and nothing inside it has to change. However, an enhancer built to look natural does not necessarily produce images that match well. The Matching in the Dark study makes this point directly~\cite{song2021mid}, and processing each frame separately can break multi-view consistency, as has been shown for denoisers~\cite{guo2026dark3r} and for enhancers~\cite{cui2025luminance}.
+
+This paper asks a narrow question: does a small enhancer trained for matchability, without any well-lit image, beat unmodified Zero-DCE~\cite{guo2020zerodce} on COLMAP pose error? The answer is negative, and the paper makes three contributions. First, we describe a training recipe that fine-tunes Zero-DCE with a Denoising Branch and a Consistency Loss on warped pairs of dark images (Sec.~\ref{sec:method}). Second, we ablate the branch's per-pixel correction cap at 3 and 20 epochs, using a held-out keypoint and color gate and a five-scene COLMAP evaluation (Sec.~\ref{sec:results}). Third, we give a faithful account of what did not work: no condition met the pre-set success rule (Sec.~\ref{sec:discussion}).
+
+\section{Related Work}
+\textbf{Low-light enhancement:} Zero-DCE estimates pixel-wise curves with a 79k-parameter network and four zero-reference losses, and its authors list noise as future work~\cite{guo2020zerodce}.
+
+\textbf{Enhancement for matching and SfM:} Matching in the Dark found that large gains came from raw data and that enhancers designed to look natural do not give the best images for matching~\cite{song2021mid}. Dark3R adapts MASt3R by teacher--student feature distillation on noisy--clean pairs. It reports that off-the-shelf denoising does not preserve multi-view consistent features, although the one denoiser it tests gave a slight pose gain~\cite{guo2026dark3r}. Luminance-GS addresses the appearance side in 3D~\cite{cui2025luminance}, and the LOM dataset comes from Aleth-NeRF~\cite{cui2024aleth}.
+
+\textbf{Learned features and match-driven training:} SuperPoint uses homographic adaptation to obtain known correspondences without labels~\cite{detone2018superpoint}. Our Consistency Loss borrows the idea of known correspondences from warps and combines it with a differentiable SIFT-like proxy.
+
+\section{Method}\label{sec:method}
+\subsection{Nimbus-CNN}
+Nimbus-CNN is Zero-DCE's curve network followed by an optional Denoising Branch. The branch is an SRResNet with 16 residual blocks and 64 channels that predicts a residual. Its last convolution is zero-initialized, so before training the model reproduces pretrained Zero-DCE exactly. With a correction cap $c$, the residual is $c\tanh(\cdot)$, which means that the branch can change a pixel value in $[0,1]$ by at most $c$. The output is then clamped to $[0,1]$.
+
+\subsection{Warped pairs and Consistency Loss}
+Each dark training image becomes a Warped Pair. The second copy is a random homography warp of the first, with corner offsets up to 12\% of the image size, and each copy receives independent synthetic shot-and-read noise. Correspondences are therefore known without a reference image. The Consistency Loss compares grayscale versions of the two enhanced copies, using a single-scale difference-of-Gaussians response and dense SIFT descriptors from kornia~\cite{riba2019kornia}. At corresponding points, the responses and descriptors must agree (InfoNCE over 256 sampled points, temperature 0.1), and elsewhere they must differ. Points outside the overlap are masked. Zero-DCE's four losses are kept at reduced weights.
+
+\subsection{Training}
+We train on the low-light half of LOL-v1 only, with batch size 4, learning rate $10^{-4}$ and seed 0. We freeze the curve layers so that only the branch changes. We keep the checkpoint with the lowest training loss, which for every setting reported here is the last epoch. Our first Full model used cap 0.1 for 20 epochs. We then trained caps 0.02, 0.04 and 0.06 for 3 and for 20 epochs.
+
+\subsection{Evaluation}
+\textbf{Held-out gate.} We first screen each model on 15 held-out LOL images. A model passes this gate if it keeps at least 80\% of Zero-DCE's SIFT keypoints (Zero-DCE yields 685 per image) and if its mean green/blue shift relative to Zero-DCE is under 3 gray levels. We also report power-spectrum ratios against Zero-DCE in four frequency bands.
+
+\textbf{COLMAP.} The enhanced images of each condition go through the same scripted pycolmap 4.2.1 pipeline~\cite{pycolmap,schonberger2016sfm}, with default SIFT, exhaustive matching, one shared camera and three mapper seeds, from which we take the median. We align the estimated poses to LOM's normal-light poses with a similarity transform and score them with absolute rotation error, absolute translation error and relative pose error (RPE), which Dark3R also reports~\cite{guo2026dark3r}. Our RPE is the mean over all image pairs of the rotation difference in degrees and of the translation difference divided by a scene scale, which is the median distance of the reference camera centers from their mean. Dark3R gives no formula, so the two definitions may differ. Absolute translation error is the median over images of the distance between the aligned and the reference camera centers, divided by the same scene scale. The reference poses were themselves computed by COLMAP on the normal-light images~\cite{cui2024aleth}.
+
+\textbf{Success rule.} Before running the cap sweep, we fixed a success rule: the five-scene mean RPE rotation must be at most $0.31^\circ$, the model must have a lower RPE rotation than Zero-DCE on at least 4 of 5 scenes, and the absolute translation error must be at most $0.0185$.
+
+\section{Results}\label{sec:results}
+\subsection{Held-out gate}
+Table~\ref{tab:gate} shows the gate at 20 epochs, and only cap 0.02 passes. With a larger cap, the model loses keypoints, fine-band power and color fidelity. Color drift also grows with training (Fig.~\ref{fig:drift}). After 3 epochs, the blue shifts were $0.4$, $1.3$ and $3.2$ gray levels for caps 0.02, 0.04 and 0.06, against $+1.9$, $+6.0$ and $+9.6$ after 20 epochs.
+
+\begin{table}[t]
+\caption{Held-out LOL gate at 20 epochs (15 images, Zero-DCE: 685 keypoints). Band ratios are model power over Zero-DCE power.}\label{tab:gate}
+\centering
+\begin{tabular}{lrrrrc}
+\toprule
+Cap & KP ratio & Mid-high & Fine & Blue shift & Gate\\
+\midrule
+0.02 & 0.85 & 0.92 & 0.89 & $+1.9$ & pass\\
+0.04 & 0.75 & 0.83 & 0.59 & $+6.0$ & fail\\
+0.06 & 0.72 & 0.80 & 0.34 & $+9.6$ & fail\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_color_drift.pdf}
+\caption{Color drift (a) and detail loss (b) against the correction cap, after 3 and 20 epochs of training. In (a), the dotted line is the gate limit of 3 gray levels. In (b), the dotted line is the Zero-DCE level.}\label{fig:drift}
+\end{figure}
+
+\subsection{COLMAP pose error}
+Table~\ref{tab:main} gives five-scene means, each the median over three COLMAP seeds, and Fig.~\ref{fig:cap} plots RPE rotation against the cap.
+
+\begin{table*}[t]
+\caption{COLMAP results, mean over the five LOM scenes. RPE: relative pose error; Abs.: absolute error after similarity alignment (rotation in degrees). ``Better'' counts scenes with lower RPE rotation than Zero-DCE. The Dark Baseline was pose-scored on 3 scenes only (the other two did not register).}\label{tab:main}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Condition & RPE rot.\ ($^\circ$) & RPE trans. & Abs.\ trans. error & Scenes better than Zero-DCE\\
+\midrule
+Dark Baseline (3 scenes) & 0.607 & 0.0597 & 0.0308 & --\\
+Zero-DCE (off-the-shelf) & 0.361 & 0.0401 & 0.0175 & --\\
+Architecture-only & 0.334 & 0.0396 & 0.0192 & not computed\\
+Full, cap 0.1, 20 ep & 0.570 & 0.0539 & 0.0245 & not computed\\
+Full, cap 0.02, 3 ep & 0.395 & 0.0399 & 0.0185 & 1 of 5\\
+Full, cap 0.02, 20 ep & \textbf{0.361} & 0.0446 & 0.0205 & 3 of 5\\
+Full, cap 0.04, 20 ep & 0.451 & 0.0501 & 0.0236 & 1 of 5\\
+Full, cap 0.06, 20 ep & 0.480 & 0.0535 & 0.0252 & 0 of 5\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_cap.pdf}
+\caption{Five-scene RPE rotation against the correction cap. The hollow point at cap 0.1 comes from the first Full model (20 epochs), not from the sweep.}\label{fig:cap}
+\end{figure}
+
+At 20 epochs, RPE rotation rises monotonically with the cap: $0.361^\circ$ for cap 0.02, $0.451^\circ$ for 0.04, $0.480^\circ$ for 0.06 and $0.570^\circ$ for 0.1. Cap 0.02 at 20 epochs equals Zero-DCE on rotation, but its translation errors are worse (RPE $0.0446$ vs.\ $0.0401$, absolute $0.0205$ vs.\ $0.0175$). Architecture-only, which has no Consistency Loss, has the lowest RPE rotation ($0.334^\circ$), but it also misses the $0.31^\circ$ target.
+
+No condition meets all three parts of the success rule. Cap 0.02 at 20 epochs fails each of them: its RPE rotation of $0.361^\circ$ exceeds $0.31^\circ$, it is better than Zero-DCE on 3 of 5 scenes rather than 4, and its absolute translation error of $0.0205$ exceeds $0.0185$.
+
+\subsection{Per scene}
+Table~\ref{tab:scene} gives RPE rotation per scene for Zero-DCE and for cap 0.02 at 20 epochs. The two are close on bike, shrub and chair, while the model is better on buu and worse on sofa. Excluding sofa, cap 0.02 at 20 epochs is $0.019^\circ$ better than Zero-DCE on average, whereas caps 0.04 and 0.06 are $0.034^\circ$ and $0.058^\circ$ worse.
+
+\begin{table}[t]
+\caption{RPE rotation per scene ($^\circ$).}\label{tab:scene}
+\centering
+\begin{tabular}{lrr}
+\toprule
+Scene & Zero-DCE & Cap 0.02, 20 ep\\
+\midrule
+bike & 0.169 & 0.176\\
+buu & 0.353 & 0.303\\
+chair & 0.617 & 0.593\\
+shrub & 0.200 & 0.192\\
+sofa & 0.467 & 0.542\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Fig.~\ref{fig:spread} adds the spread across the three COLMAP seeds. For Zero-DCE and for cap 0.02 at 20 epochs, the seed spread in a scene's rotation error is at most about $0.04^\circ$. For cap 0.04 it reaches $0.15^\circ$, and for cap 0.06 it reaches $0.58^\circ$, in both cases on sofa.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_seed_spread.pdf}
+\caption{RPE rotation per scene for Zero-DCE and the three caps at 20 epochs. Each bar spans the three COLMAP mapper seeds, and the dot marks the median, which is the value reported in the tables.}\label{fig:spread}
+\end{figure}
+
+\subsection{Keypoints and matches}
+Keypoint and verified-match counts did not predict pose quality. For example, cap 0.02 at 20 epochs has about 5\% more verified matches than Zero-DCE (81{,}803 vs.\ 77{,}520 per scene on average), yet its RPE rotation is the same.
+
+\section{Discussion}\label{sec:discussion}
+The ablation supports one conclusion: limiting the freedom of the Denoising Branch closes the gap to Zero-DCE but does not beat it. Larger caps gave worse poses, less fine-band power and larger color drift (Figs.~\ref{fig:drift} and~\ref{fig:cap}), so in this setup freedom in the branch costs matching quality instead of buying it. The best setting, cap 0.02 at 20 epochs, matched Zero-DCE on rotation and fell short on translation, and no condition met the success rule that we fixed in advance.
+
+The evidence is weaker than the headline numbers suggest, because we trained each setting only once, with seed 0. The change from $0.395^\circ$ to $0.361^\circ$ for cap 0.02 between 3 and 20 epochs is close to seed noise, and COLMAP's own seed spread is large for the looser caps (Fig.~\ref{fig:spread}), so small differences between settings should not be over-read. One scene decides much of the comparison. Without sofa, cap 0.02 at 20 epochs is slightly better than Zero-DCE, and with it the two tie.
+
+Several explanations also remain untested. We did not test whether blur causes the worse poses at larger caps. The evidence is correlational, because lost fine-band power and worse poses appear together. We never ran the planned fixes, which were a detail anchor to the curve output, a color term and resampling of copy A, and we never ran the pretrained DRUNet baselines, so the tables have no DRUNet rows. The Loss-only variant is not evaluated here.
+
+Finally, the evaluation has limits of its own. We used only five scenes, and we could pose-score the Dark Baseline on only three of them. The pose reference also comes from COLMAP on the normal-light images rather than from an independent sensor, so the errors we report measure agreement with COLMAP's own normal-light result.
+
+\section{Conclusion}
+A matching-aware enhancer built by fine-tuning Zero-DCE did not beat unmodified Zero-DCE on COLMAP pose error. Tightening the Denoising Branch's cap to 0.02 recovers Zero-DCE's rotation error but not its translation error, and each increase in the cap made the poses worse. The next experiments are multiple training seeds, the detail anchor and the color term, and the denoiser baselines.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

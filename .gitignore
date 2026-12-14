@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Data (download it yourself, see README)
+data/
+LOL/
+LOM/
+
+# Generated outputs and big artefacts
+Zero-DCE_code.zip
+results/compare/
+results/colmap/
+results/train/
+results/ablations/
+*.zip
+*.tar.gz
+
+# Trained checkpoints (publish them as a GitHub Release instead)
+results/**/*.pt
+# keep the pretrained Zero-DCE weights that training starts from
+*.pth
+!Zero-DCE_code/snapshots/Epoch99.pth
+
+# LaTeX build files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.synctex.gz
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.~lock.*#

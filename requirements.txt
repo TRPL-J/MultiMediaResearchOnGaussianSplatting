@@ -1,0 +1,14 @@
+# Only pycolmap is pinned by the paper (4.2.1). The other versions were not recorded
+# when the experiments were run on Colab, so these are lower bounds, not a lockfile.
+torch>=2.0
+torchvision>=0.15
+kornia>=0.7
+numpy>=1.24
+pandas>=2.0
+pillow>=9.0
+opencv-python>=4.7
+matplotlib>=3.7
+
+# COLMAP bindings. Use pycolmap-cuda12==4.2.1 instead on a CUDA 12 GPU machine
+# (the notebook picks the right one automatically on Colab).
+pycolmap==4.2.1
